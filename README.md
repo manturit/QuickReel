@@ -72,7 +72,18 @@ Options: `seconds`, `quick` (0/1), `pauseAt`, `pauseFor`, `hideCameraAt`,
 `showCameraAt`, `crashAt` (SIGKILL mid-recording), `trim` (standard mode), `fps`,
 `resolution` (`p720`/`p1080`/`p1440`/`native`), `report`, `quit`.
 
+To check the UI in a specific appearance without changing System Settings:
+`open build/QuickReel.app --args -QRAppearance dark` (or `light`).
+
 Logs: `~/Library/Logs/QuickReel.log`.
+
+## Design
+
+UI tokens live in `Sources/QuickReel/Theme.swift`: a teal brand palette (from the
+ui-ux-pro-max "Minimalism & Swiss" system for productivity tools), semantic colors for
+light and dark mode with every text pair at WCAG AA (≥ 4.5:1), a 4/8 pt spacing scale,
+a 12/13/15/17 pt type scale, and motion that honors Reduce Motion. Every icon-only
+control has a VoiceOver label.
 
 ## Layout
 

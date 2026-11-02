@@ -9,6 +9,21 @@ struct RecordingItem: Identifiable, Hashable {
     var duration: Double?
 
     var name: String { url.deletingPathExtension().lastPathComponent }
+
+    /// True for auto-named files ("QuickReel 2026-11-03 at 02.56.10"), whose name is just a timestamp.
+    var hasDefaultName: Bool {
+        name.range(of: #"^QuickReel \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}( \d+)?$"#, options: .regularExpression) != nil
+    }
+
+    /// What the list shows: a readable date for auto-named files, otherwise the title you gave it.
+    var displayName: String {
+        guard hasDefaultName else { return name }
+        let calendar = Calendar.current
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDateInToday(date) { return "Today, \(time)" }
+        if calendar.isDateInYesterday(date) { return "Yesterday, \(time)" }
+        return date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+    }
 }
 
 enum Format {

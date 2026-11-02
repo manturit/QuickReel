@@ -109,35 +109,56 @@ struct ReviewView: View {
     let onDiscard: () -> Void
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: Space.md) {
             PlayerView(model: model)
                 .frame(minWidth: 720, minHeight: 405)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            HStack(spacing: 10) {
-                TextField("Title", text: $model.title)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 300)
-                Text(model.infoText).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                .clipShape(RoundedRectangle(cornerRadius: Radius.md))
+                .accessibilityLabel("Recording preview")
+            HStack(spacing: Space.md) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Title").font(TypeScale.footnote).foregroundStyle(Theme.textSecondary)
+                    TextField("Title", text: $model.title)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 300)
+                        .labelsHidden()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Length").font(TypeScale.footnote).foregroundStyle(Theme.textSecondary)
+                    Text(model.infoText).font(TypeScale.label).monospacedDigit()
+                        .frame(height: 22)
+                }
                 Spacer()
                 Button {
                     model.beginTrim()
                 } label: {
-                    Label("Trim", systemImage: "timeline.selection")
+                    Label("Trim…", systemImage: "timeline.selection")
                 }
-                Button("Discard", role: .destructive, action: onDiscard)
+                .help("Drag the yellow handles, then click Trim")
+                Button("Move to Trash", role: .destructive, action: onDiscard)
                 Button(action: onSave) {
-                    if model.isSaving { ProgressView().controlSize(.small) } else { Text("Save") }
+                    HStack(spacing: 6) {
+                        if model.isSaving { ProgressView().controlSize(.small) }
+                        Text(model.isSaving ? "Saving…" : "Save")
+                    }
+                    .frame(minWidth: 64)
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.isSaving)
             }
+            .controlSize(.large)
             if let error = model.errorMessage {
-                Text(error).font(.caption).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
+                Label(error, systemImage: "exclamationmark.octagon.fill")
+                    .font(TypeScale.footnote)
+                    .foregroundStyle(Theme.danger)
             }
-            Text("Closing this window keeps the recording. Discard moves it to the Trash.")
-                .font(.caption).foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .leading)
+            Text("Closing this window keeps the recording. Move to Trash can be undone from the Trash.")
+                .font(TypeScale.footnote)
+                .foregroundStyle(Theme.textSecondary)
         }
-        .padding(14)
+        .padding(Space.lg)
+        .tint(Theme.accent)
+        .background(Theme.surface.ignoresSafeArea())
     }
 }
 

@@ -11,16 +11,19 @@ final class RecorderController: ObservableObject {
         case idle, countdown, starting, recording, paused, finishing
     }
 
-    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var phase: Phase = .idle { didSet { refreshMicMonitor() } }
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var cameraVisible = false
     @Published private(set) var screenPermission = CGPreflightScreenCaptureAccess()
     @Published var errorMessage: String?
+    @Published private(set) var cameraAccess = AVCaptureDevice.authorizationStatus(for: .video)
+    @Published private(set) var micAccess = AVCaptureDevice.authorizationStatus(for: .audio)
 
     let prefs: Preferences
     let catalog: DeviceCatalog
     let library: RecordingLibrary
     let camera = CameraManager()
+    let micMonitor = MicLevelMonitor()
     let bubble: CameraBubbleController
     private var hud: RecordingHUDController?
     private let countdown = CountdownController()
@@ -33,7 +36,12 @@ final class RecorderController: ObservableObject {
     private var bag = Set<AnyCancellable>()
 
     /// True while the main window is open: the bubble shows so you can place it.
-    var panelVisible = false { didSet { refreshBubble() } }
+    var panelVisible = false {
+        didSet {
+            refreshBubble()
+            refreshMicMonitor()
+        }
+    }
     /// Autotest hooks.
     var onFinished: ((Result<RecordingResult, Error>) -> Void)?
     var onReviewOpened: ((ReviewWindowController) -> Void)?
@@ -53,13 +61,24 @@ final class RecorderController: ObservableObject {
         prefs.$cameraID.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.cameraSelectionChanged() }.store(in: &bag)
         prefs.$micID.dropFirst().receive(on: RunLoop.main)
-            .sink { [weak self] id in if !id.isEmpty { self?.requestAccess(.audio) } }.store(in: &bag)
+            .sink { [weak self] id in
+                guard let self else { return }
+                if !id.isEmpty { self.requestAccess(.audio) }
+                self.refreshMicMonitor()
+            }.store(in: &bag)
         prefs.$bubbleSize.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] size in self?.bubble.setSize(size) }.store(in: &bag)
         prefs.$mirrorCamera.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] mirrored in self?.bubble.setMirrored(mirrored) }.store(in: &bag)
         prefs.$displayID.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.refreshBubble(reposition: true) }.store(in: &bag)
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refreshAccess()
+                self?.screenPermission = CGPreflightScreenCaptureAccess()
+            }
+        }
     }
 
     var targetScreen: NSScreen { catalog.screen(for: prefs.displayID) }
@@ -153,10 +172,7 @@ final class RecorderController: ObservableObject {
     private func startFlow(skipCountdown: Bool) async {
         screenPermission = CGPreflightScreenCaptureAccess()
         guard screenPermission else {
-            requestScreenPermission()
-            if !screenPermission {
-                errorMessage = "Turn on QuickReel in System Settings › Privacy & Security › Screen & System Audio Recording, then relaunch."
-            }
+            requestScreenPermission()   // the panel's permission banner explains what to do
             return
         }
         if !prefs.cameraID.isEmpty { await requestAccessAsync(.video) }
@@ -319,16 +335,30 @@ final class RecorderController: ObservableObject {
     }
 
     private func requestAccessAsync(_ type: AVMediaType) async {
-        switch AVCaptureDevice.authorizationStatus(for: type) {
-        case .notDetermined:
+        if AVCaptureDevice.authorizationStatus(for: type) == .notDetermined {
             _ = await AVCaptureDevice.requestAccess(for: type)
-        case .denied, .restricted:
-            errorMessage = type == .video
-                ? "Camera access is off. Enable QuickReel in System Settings › Privacy & Security › Camera."
-                : "Microphone access is off. Enable QuickReel in System Settings › Privacy & Security › Microphone."
-        default:
-            break
         }
+        refreshAccess()
+    }
+
+    /// Denied access is shown inline next to the camera / microphone picker.
+    func refreshAccess() {
+        cameraAccess = AVCaptureDevice.authorizationStatus(for: .video)
+        micAccess = AVCaptureDevice.authorizationStatus(for: .audio)
+        refreshMicMonitor()
+    }
+
+    func openPrivacySettings(for type: AVMediaType) {
+        let pane = type == .video ? "Privacy_Camera" : "Privacy_Microphone"
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Live mic level in the panel, so you can see the right mic is picked before recording.
+    func refreshMicMonitor() {
+        let run = panelVisible && phase == .idle && !prefs.micID.isEmpty && micAccess == .authorized
+        if run { micMonitor.start(deviceID: prefs.micID) } else { micMonitor.stop() }
     }
 
     // MARK: - Timer

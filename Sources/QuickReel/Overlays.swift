@@ -15,6 +15,8 @@ final class FloatingPanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         isMovableByWindowBackground = true
+        // Overlays are always dark so dynamic tokens resolve to their dark variants.
+        appearance = NSAppearance(named: .darkAqua)
     }
 
     override var canBecomeKey: Bool { false }
@@ -26,6 +28,7 @@ struct DragHandle: NSViewRepresentable {
     final class HandleView: NSView {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     }
 
     func makeNSView(context: Context) -> HandleView { HandleView() }
@@ -36,83 +39,114 @@ struct DragHandle: NSViewRepresentable {
 
 struct HUDButton: View {
     let symbol: String
-    var tint: Color = .white
-    let help: String
+    let label: String
+    var shortcut: String?
+    var tint: Color = Theme.overlayText
     let action: () -> Void
-    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(tint)
-                .frame(width: 30, height: 28)
-                .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(hovering ? 0.16 : 0)))
         }
-        .buttonStyle(.plain)
-        .help(help)
-        .onHover { hovering = $0 }
+        .buttonStyle(IconButtonStyle(size: 32, onOverlay: true))
+        .help(shortcut.map { "\(label)  \($0)" } ?? label)
+        .accessibilityLabel(label)
     }
 }
 
 struct RecordingHUDView: View {
     @ObservedObject var controller: RecorderController
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulse = false
+
+    private var busy: Bool { controller.phase == .starting || controller.phase == .finishing }
+    private var paused: Bool { controller.phase == .paused }
 
     var body: some View {
         HStack(spacing: 2) {
             ZStack {
-                DragHandle().frame(width: 16, height: 28)
+                DragHandle().frame(width: 18, height: 32)
                 Image(systemName: "ellipsis")
                     .rotationEffect(.degrees(90))
                     .font(.system(size: 12, weight: .heavy))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Theme.overlaySecondary)
                     .allowsHitTesting(false)
             }
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(controller.phase == .paused ? Color.orange : Color.red)
-                    .frame(width: 9, height: 9)
-                Text(statusText)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
+            .help("Drag to move")
+            .accessibilityHidden(true)
+
+            status
+                .frame(width: 118, alignment: .leading)
+                .padding(.leading, 2)
+
+            Rectangle().fill(Theme.overlayStroke).frame(width: 1, height: 20).padding(.horizontal, 4)
+                .accessibilityHidden(true)
+
+            HUDButton(symbol: "stop.fill", label: "Stop and save", shortcut: "⌥⇧R",
+                      tint: Color(nsColor: NSColor(hex: 0xF87171))) { controller.stopRecording() }
+            HUDButton(symbol: paused ? "play.fill" : "pause.fill", label: paused ? "Resume" : "Pause",
+                      shortcut: "⌥⇧P") { controller.togglePause() }
+            HUDButton(symbol: "arrow.counterclockwise", label: "Restart (this take goes to the Trash)") {
+                controller.restartRecording()
             }
-            .frame(width: 84, alignment: .leading)
-            .padding(.trailing, 2)
-            if controller.phase == .finishing || controller.phase == .starting {
-                ProgressView().controlSize(.small).frame(width: 30, height: 28)
-            } else {
-                HUDButton(symbol: "stop.fill", tint: Color(red: 1, green: 0.32, blue: 0.32), help: "Stop and save (⌥⇧R)") {
-                    controller.stopRecording()
-                }
-                HUDButton(symbol: controller.phase == .paused ? "play.fill" : "pause.fill",
-                          help: controller.phase == .paused ? "Resume (⌥⇧P)" : "Pause (⌥⇧P)") {
-                    controller.togglePause()
-                }
-                HUDButton(symbol: "arrow.counterclockwise", help: "Restart (current take goes to Trash)") {
-                    controller.restartRecording()
-                }
-                HUDButton(symbol: "trash", help: "Discard (moves to Trash)") {
-                    controller.discardRecording()
-                }
-                HUDButton(symbol: controller.cameraVisible ? "video.fill" : "video.slash.fill",
-                          help: controller.cameraVisible ? "Hide camera" : "Show camera") {
-                    controller.toggleCameraBubble()
-                }
+            HUDButton(symbol: "trash", label: "Discard (moves to the Trash)") { controller.discardRecording() }
+            HUDButton(symbol: controller.cameraVisible ? "video.fill" : "video.slash.fill",
+                      label: controller.cameraVisible ? "Hide camera" : "Show camera") {
+                controller.toggleCameraBubble()
             }
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 13).fill(Color(white: 0.09).opacity(0.92)))
-        .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.12)))
+        .disabled(busy)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: Radius.lg).fill(Theme.overlay))
+        .overlay(RoundedRectangle(cornerRadius: Radius.lg).strokeBorder(Theme.overlayStroke))
+        .foregroundStyle(Theme.overlayText)
+        .environment(\.colorScheme, .dark)
         .fixedSize()
+        .onAppear { pulse = true }
     }
 
-    private var statusText: String {
+    private var status: some View {
+        HStack(spacing: 7) {
+            if busy {
+                ProgressView().controlSize(.mini).frame(width: 10, height: 10)
+            } else {
+                Circle()
+                    .fill(paused ? Theme.paused : Theme.record)
+                    .frame(width: 10, height: 10)
+                    .opacity(!paused && pulse && !reduceMotion ? 0.35 : 1)
+                    .animation(paused || reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+                               value: pulse)
+            }
+            Text(timeText).font(TypeScale.timer)
+            if paused {
+                Text("Paused")
+                    .font(TypeScale.badge)
+                    .foregroundStyle(Color.black)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Theme.paused))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityStatus)
+    }
+
+    private var timeText: String {
         switch controller.phase {
         case .starting: return "Starting"
         case .finishing: return "Saving"
         default: return Format.duration(controller.elapsed)
+        }
+    }
+
+    private var accessibilityStatus: String {
+        switch controller.phase {
+        case .paused: return "Paused at \(Format.duration(controller.elapsed))"
+        case .recording: return "Recording, \(Format.duration(controller.elapsed))"
+        default: return timeText
         }
     }
 }
@@ -124,7 +158,7 @@ final class RecordingHUDController {
 
     init(controller: RecorderController) {
         let host = FirstMouseHostingView(rootView: RecordingHUDView(controller: controller))
-        let size = NSSize(width: 290, height: 42)
+        let size = host.fittingSize
         host.frame = NSRect(origin: .zero, size: size)
         panel = FloatingPanel(size: size)
         panel.contentView = host
@@ -151,28 +185,44 @@ struct CountdownView: View {
     @ObservedObject var model: CountdownModel
     let onSkip: () -> Void
     let onCancel: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: Space.md) {
             Button(action: onSkip) {
-                Text("\(model.value)")
-                    .font(.system(size: 96, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .frame(width: 180, height: 180)
-                    .background(Circle().fill(Color.black.opacity(0.72)))
-                    .contentTransition(.numericText(countsDown: true))
+                VStack(spacing: 2) {
+                    Text("\(model.value)")
+                        .font(.system(size: 88, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(reduceMotion ? .identity : .numericText(countsDown: true))
+                    Text("Click to start now")
+                        .font(TypeScale.footnote)
+                        .foregroundStyle(Theme.overlaySecondary)
+                }
+                .foregroundStyle(Theme.overlayText)
+                .frame(width: 180, height: 180)
+                .background(Circle().fill(Theme.overlay))
+                .overlay(Circle().strokeBorder(Theme.overlayStroke))
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .help("Click to start now")
-            Button("Cancel", action: onCancel)
-                .buttonStyle(.plain)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(Color.black.opacity(0.6)))
+            .accessibilityLabel("Recording starts in \(model.value). Start now")
+
+            Button(action: onCancel) {
+                Text("Cancel")
+                    .font(TypeScale.headline)
+                    .foregroundStyle(Theme.overlayText)
+                    .padding(.horizontal, Space.lg)
+                    .frame(height: 32)
+                    .background(Capsule().fill(Theme.overlay))
+                    .overlay(Capsule().strokeBorder(Theme.overlayStroke))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cancel recording")
         }
-        .padding(10)
+        .padding(Space.sm)
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -205,8 +255,9 @@ final class CountdownController {
             panel.orderOut(nil)
             self.panel = nil
         }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         for value in stride(from: seconds, through: 1, by: -1) {
-            withAnimation { model.value = value }
+            withAnimation(Motion.animation(Motion.standard, reduceMotion: reduceMotion)) { model.value = value }
             for _ in 0..<10 {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 if cancelled { return false }
@@ -233,52 +284,72 @@ struct SavedToastView: View {
     @State private var thumbnail: NSImage?
     @State private var copied = false
 
+    private var title: String {
+        let item = RecordingItem(url: url, date: Date(), size: size, duration: duration)
+        return item.hasDefaultName ? "Recording · \(item.displayName)" : item.name
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Space.md) {
             HStack(spacing: 6) {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                Text("Saved — ready to upload").font(.system(size: 13, weight: .semibold))
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.success).accessibilityHidden(true)
+                Text("Saved — ready to upload").font(TypeScale.headline)
                 Spacer()
-                Button(action: onClose) { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                Button(action: onClose) {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                }
+                .buttonStyle(IconButtonStyle(size: 24))
+                .accessibilityLabel("Dismiss")
             }
-            HStack(spacing: 10) {
+            HStack(spacing: Space.md) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.25))
+                    RoundedRectangle(cornerRadius: Radius.sm).fill(Theme.cardHover)
                     if let thumbnail {
                         Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fill)
                     } else {
-                        Image(systemName: "film").foregroundStyle(.secondary)
+                        Image(systemName: "film").foregroundStyle(Theme.textSecondary)
                     }
                 }
-                .frame(width: 88, height: 54)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .frame(width: 92, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.sm))
+                .overlay(RoundedRectangle(cornerRadius: Radius.sm).strokeBorder(Theme.border))
+                .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(url.lastPathComponent).font(.system(size: 12, weight: .medium))
+                    Text(title).font(TypeScale.label)
                         .lineLimit(1).truncationMode(.middle)
-                    Text("\(Format.duration(duration)) · \(Format.size(size))")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                    Text("Drag this into any upload page")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .help(url.lastPathComponent)
+                    Text("\(Format.duration(duration)) · \(Format.size(size)) · MP4")
+                        .font(TypeScale.footnote).foregroundStyle(Theme.textSecondary)
+                    Label("Drag into any upload page", systemImage: "hand.draw")
+                        .font(TypeScale.footnote).foregroundStyle(Theme.textSecondary)
                 }
             }
             .contentShape(Rectangle())
             .onDrag { NSItemProvider(contentsOf: url) ?? NSItemProvider() }
-            HStack(spacing: 8) {
-                Button("Show in Finder", action: onReveal)
-                Button(copied ? "Copied" : "Copy File") {
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Drag the file into an upload page, or use the buttons below")
+            HStack(spacing: Space.sm) {
+                // Custom fill: this popup never becomes key, so .borderedProminent would render grey.
+                Button(action: onReveal) {
+                    Text("Show in Finder").font(TypeScale.label).padding(.horizontal, 10).frame(height: 24)
+                }
+                .buttonStyle(PrimaryButtonStyle(fill: Theme.accent, pressedFill: Theme.accentText))
+                Button {
                     onCopy()
                     copied = true
+                } label: {
+                    Label(copied ? "Copied" : "Copy File", systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
                 Button("Play", action: onOpen)
             }
-            .controlSize(.small)
+            .controlSize(.regular)
+            .tint(Theme.accent)
         }
-        .padding(14)
-        .frame(width: 330)
-        .background(RoundedRectangle(cornerRadius: 14).fill(.regularMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.08)))
+        .padding(Space.lg)
+        .frame(width: 344)
+        .foregroundStyle(Theme.textPrimary)
+        .background(RoundedRectangle(cornerRadius: Radius.lg).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: Radius.lg).strokeBorder(Theme.border))
         .onHover(perform: onHover)
         .task {
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
@@ -309,7 +380,7 @@ final class SavedToastController {
             onClose: { [weak self] in self?.close() },
             onHover: { [weak self] inside in
                 self?.hovering = inside
-                if !inside { self?.scheduleDismiss(after: 4) }
+                if !inside { self?.scheduleDismiss(after: 6) }
             }))
         let fitting = host.fittingSize
         host.frame = NSRect(origin: .zero, size: fitting)
@@ -322,6 +393,7 @@ final class SavedToastController {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
+        panel.title = "QuickReel Saved"
         panel.contentView = host
         let visible = screen.visibleFrame
         panel.setFrameOrigin(NSPoint(x: visible.maxX - fitting.width - 20, y: visible.minY + 20))

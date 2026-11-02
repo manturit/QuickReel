@@ -115,35 +115,46 @@ struct BubbleControlsView: View {
     let onHide: () -> Void
     let onHover: (Bool) -> Void
 
+    private func name(_ size: BubbleSize) -> String {
+        switch size {
+        case .small: return "Small"
+        case .medium: return "Medium"
+        case .large: return "Large"
+        }
+    }
+
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(BubbleSize.allCases) { size in
                 Button { onSize(size) } label: {
                     Text(size.label)
-                        .font(.system(size: 11, weight: .bold))
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(model.size == size ? Color.white.opacity(0.35) : Color.clear))
+                        .font(.system(size: 12, weight: .bold))
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(model.size == size ? Theme.overlayPressed : Color.clear))
                 }
-                .buttonStyle(.plain)
-                .help("Bubble size \(size.label)")
+                .buttonStyle(IconButtonStyle(size: 28, onOverlay: true))
+                .help("\(name(size)) bubble")
+                .accessibilityLabel("\(name(size)) bubble")
+                .accessibilityAddTraits(model.size == size ? .isSelected : [])
             }
-            Divider().frame(height: 14).overlay(Color.white.opacity(0.3))
-            Button(action: onMirror) {
-                Image(systemName: "arrow.left.and.right").frame(width: 22, height: 22)
-            }
-            .buttonStyle(.plain)
-            .help("Mirror camera")
-            Button(action: onHide) {
-                Image(systemName: "eye.slash").frame(width: 22, height: 22)
-            }
-            .buttonStyle(.plain)
-            .help("Hide camera bubble")
+            Rectangle().fill(Theme.overlayStroke).frame(width: 1, height: 16).padding(.horizontal, 3)
+                .accessibilityHidden(true)
+            Button(action: onMirror) { Image(systemName: "arrow.left.and.right") }
+                .buttonStyle(IconButtonStyle(size: 28, onOverlay: true))
+                .help("Mirror camera")
+                .accessibilityLabel("Mirror camera")
+            Button(action: onHide) { Image(systemName: "eye.slash") }
+                .buttonStyle(IconButtonStyle(size: 28, onOverlay: true))
+                .help("Hide camera bubble")
+                .accessibilityLabel("Hide camera bubble")
         }
-        .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(.white)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(Color.black.opacity(0.78)))
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(Theme.overlayText)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(Theme.overlay))
+        .overlay(Capsule().strokeBorder(Theme.overlayStroke))
+        .environment(\.colorScheme, .dark)
         .fixedSize()
         .onHover(perform: onHover)
     }
@@ -191,6 +202,7 @@ final class CameraBubbleController {
         controls.level = .statusBar
         controls.hidesOnDeactivate = false
         controls.isReleasedWhenClosed = false
+        controls.appearance = NSAppearance(named: .darkAqua)
         let host = FirstMouseHostingView(rootView: BubbleControlsView(
             model: controlsModel,
             onSize: { [weak self] in self?.onSizeChange?($0) },

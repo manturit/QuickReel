@@ -15,6 +15,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        // Appearance override for testing: `--args -QRAppearance dark|light`.
+        switch UserDefaults.standard.string(forKey: "QRAppearance") {
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        default: break
+        }
         buildMainMenu()
         Log.info("QuickReel launched (screen permission: \(CGPreflightScreenCaptureAccess()))")
         statusBar = StatusBarController(controller: controller) { [weak self] in self?.showMainWindow() }
@@ -52,19 +58,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func showMainWindow() {
         if mainWindow == nil {
-            let view = ControlPanelView(prefs: prefs, catalog: catalog, controller: controller, library: library)
+            var view = ControlPanelView(prefs: prefs, catalog: catalog, controller: controller, library: library,
+                                        mic: controller.micMonitor)
+            view.onContentHeight = { [weak self] height in self?.fitMainWindow(contentHeight: height) }
             let host = NSHostingView(rootView: view)
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+            host.sizingOptions = []
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 760),
                                   styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
             window.title = "QuickReel"
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.isReleasedWhenClosed = false
+            window.backgroundColor = .dynamic(light: 0xF4F4F5, dark: 0x18181B)
             window.contentView = host
             window.delegate = self
             window.center()
-            window.setFrameAutosaveName("QuickReelMain")
             mainWindow = window
         }
         catalog.refresh()
@@ -72,6 +81,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         mainWindow?.makeKeyAndOrderFront(nil)
         controller.panelVisible = true
+    }
+
+    /// Window height = measured content + title bar, top edge fixed, never taller than the screen
+    /// (the panel scrolls instead). Expanding "Options" therefore grows the window downward.
+    private func fitMainWindow(contentHeight: CGFloat) {
+        guard let window = mainWindow, contentHeight > 1 else { return }
+        let titlebar = window.frame.height - window.contentLayoutRect.height
+        var frame = window.frame
+        var height = (contentHeight + titlebar).rounded()
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame { height = min(height, visible.height) }
+        guard abs(height - frame.height) > 0.5 else { return }
+        let top = frame.maxY
+        frame.size.height = height
+        frame.origin.y = top - height
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame, frame.minY < visible.minY {
+            frame.origin.y = visible.minY
+        }
+        window.setFrame(frame, display: true, animate: false)
     }
 
     func windowWillClose(_ notification: Notification) {
